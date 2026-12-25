@@ -1,0 +1,3 @@
+[submodule "WebWindows"]
+	path = WebWindows
+	url = https://github.com/Glavin001/WebWindows.git

@@ -1,0 +1,21 @@
+# game data / binaries — user supplied, never committed
+RaymanLegends/
+*.iso
+*.exe
+*.dll
+data/
+
+# builds / outputs
+out/
+target/
+tools/*/out/
+.wwt-save/
+
+# saves / logs / caches
+*.log
+__pycache__/
+.DS_Store
+
+# screenshots / captures
+screenshots/
+captures/
