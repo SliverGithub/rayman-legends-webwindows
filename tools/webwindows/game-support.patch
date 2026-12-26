@@ -2853,10 +2853,10 @@ index 191b908..d1e7cb4 100644
  };
  
 diff --git a/runtime/web/index.html b/runtime/web/index.html
-index 0fcdb58..d4c4668 100644
+index 0fcdb58..7a254e0 100644
 --- a/runtime/web/index.html
 +++ b/runtime/web/index.html
-@@ -37,9 +37,88 @@
+@@ -37,9 +37,92 @@
    #selftesttable { border-collapse: collapse; font: 12px/1.4 ui-monospace, monospace; }
    #selftesttable th, #selftesttable td { text-align: left; padding: 2px 8px 2px 0; vertical-align: top; }
    #selftesttable td:last-child { white-space: nowrap; color: var(--muted); }
@@ -2923,6 +2923,10 @@ index 0fcdb58..d4c4668 100644
  </style>
  </head>
  <body>
++<script>
++  // Play shell: hide the landing UI before first paint (app.mjs also adds this later).
++  if (new URLSearchParams(location.search).has('play')) document.body.classList.add('play');
++</script>
 +<div id="playstart" hidden>
 +  <div class="panel">
 +    <div class="big">RAYMAN LEGENDS</div>
@@ -2945,7 +2949,7 @@ index 0fcdb58..d4c4668 100644
  <main>
    <h1>WebWindows</h1>
    <p class="lead">Runs a 32-bit or 64-bit Windows program from a folder on this computer. The program is translated to WebAssembly here in the browser and cached for the next launch; nothing is uploaded. Windowed programs run on Wine and appear below.</p>
-@@ -103,6 +182,56 @@
+@@ -103,6 +186,56 @@
    <pre id="out"></pre>
    <div id="log" class="log"></div>
  </main>
