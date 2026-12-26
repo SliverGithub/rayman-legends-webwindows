@@ -829,7 +829,7 @@ index fe32552..0799c54 100644
  
    readWString(addr, max = 1 << 20) {
 diff --git a/runtime/web/app.mjs b/runtime/web/app.mjs
-index 191b908..d1e7cb4 100644
+index 191b908..15eef43 100644
 --- a/runtime/web/app.mjs
 +++ b/runtime/web/app.mjs
 @@ -12,6 +12,75 @@ import { parseVisual, totals } from './d3d9-visual.mjs';
@@ -859,11 +859,11 @@ index 191b908..d1e7cb4 100644
 +  }
 +  if (outDirty) {
 +    outDirty = false;
-+    out.textContent = tail(outRaw, DOM_TAIL);
++    if (out) out.textContent = tail(outRaw, DOM_TAIL);
 +  }
 +  if (logDirty) {
 +    logDirty = false;
-+    logEl.textContent = tail(logRaw, DOM_TAIL);
++    if (logEl) logEl.textContent = tail(logRaw, DOM_TAIL);
 +  }
 +}
 +function appendOut(text) {
@@ -884,8 +884,8 @@ index 191b908..d1e7cb4 100644
 +  outRaw = '';
 +  logRaw = '';
 +  outDirty = logDirty = false;
-+  out.textContent = '';
-+  logEl.textContent = '';
++  if (out) out.textContent = '';
++  if (logEl) logEl.textContent = '';
 +  flushLogs();
 +}
 +let wakeLock = null;
@@ -908,7 +908,108 @@ index 191b908..d1e7cb4 100644
  let folder = new Map(); // relative path -> File
  let folderSummary = null; // { files, bytes, depth }, for the page and the debug report
  
-@@ -166,32 +235,205 @@ const ctx = canvas.getContext('2d');
+@@ -39,10 +108,16 @@ const SETTINGS = {
+   bundle64: ['bundle64', '', 'value'],
+   bundle64m32: ['bundle64m32', '', 'value'],
+ };
+-/** A setting's current value, from its control. */
++/** Settings from the URL for controls that are not on this page (play shell). */
++const settingCache = new Map();
++/** A setting's current value, from its control or the URL. */
+ function setting(key) {
+-  const [id, , kind] = SETTINGS[key];
+-  return kind === 'check' ? $(id).checked : $(id).value.trim();
++  const [id, def, kind] = SETTINGS[key];
++  const el = $(id);
++  if (el) return kind === 'check' ? el.checked : el.value.trim();
++  const v = settingCache.get(key);
++  if (v === undefined) return def;
++  return kind === 'check' ? v !== '0' && v !== '' && v !== 'false' : v;
+ }
+ /** Every setting that differs from its default, as the URL carries them. */
+ function settings() {
+@@ -68,6 +143,10 @@ try {
+ } catch {}
+ for (const [k, [id, , kind]] of Object.entries(SETTINGS)) {
+   const el = $(id);
++  if (!el) {
++    if (params.has(k)) settingCache.set(k, params.get(k));
++    continue;
++  }
+   if (params.has(k)) {
+     const v = params.get(k);
+     if (kind === 'check') el.checked = v !== '0' && v !== '' && v !== 'false';
+@@ -77,7 +156,7 @@ for (const [k, [id, , kind]] of Object.entries(SETTINGS)) {
+   el.addEventListener(kind === 'check' || el.tagName === 'SELECT' ? 'change' : 'input', writeUrl);
+ }
+ // The debugging options start open when one of them is set.
+-if (['debug', 'unixtrace', 'translator', 'bundle', 'bundle64', 'bundle64m32'].some((k) => setting(k))) $('advanced').open = true;
++if ($('advanced') && ['debug', 'unixtrace', 'translator', 'bundle', 'bundle64', 'bundle64m32'].some((k) => setting(k))) $('advanced').open = true;
+ writeUrl();
+ 
+ const translatorUrl = setting('translator') || new URL('../../target/wasm32-unknown-unknown/release-wasm/wwt_wasm.wasm', import.meta.url).href;
+@@ -91,19 +170,25 @@ const bundle64m32Url = setting('bundle64m32') || new URL('../../target/wine-bund
+ // not ship it yet. Without it 64-bit programs run below 4 GB on a 32-bit
+ // memory, on Wine from the 32-bit-memory bundle.
+ const memory64 = hasMemory64();
+-$('mem64note').hidden = memory64;
++if ($('mem64note')) $('mem64note').hidden = memory64;
+ 
++function setStatus(text) { const el = $('status'); if (el) el.textContent = text; }
++function getStatus() { return $('status')?.textContent ?? ''; }
++let selectedExe = '';
+ if (!crossOriginIsolated) {
+-  $('status').textContent = 'This page needs cross-origin isolation (COOP/COEP headers) for shared memory; serve it with runtime/web/serve.mjs.';
++  setStatus('This page needs cross-origin isolation (COOP/COEP headers) for shared memory; serve it with runtime/web/serve.mjs.');
+ }
+ 
+ function setPrograms() {
+   const exes = [...folder.keys()].filter((k) => k.toLowerCase().endsWith('.exe')).sort();
++  selectedExe = exes[0] ?? '';
+   const sel = $('exe');
++  if (!sel) return;
+   sel.innerHTML = '';
+   for (const e of exes) sel.add(new Option(e, e));
+   sel.disabled = !exes.length;
+-  $('run').disabled = !exes.length;
++  const runBtn = $('run');
++  if (runBtn) runBtn.disabled = !exes.length;
+   if (!exes.length) sel.add(new Option('No .exe in this folder'));
+ }
+ 
+@@ -131,11 +216,11 @@ function setFolder(entries) {
+     depth = Math.max(depth, k.split('/').length);
+   }
+   folderSummary = { files: entries.length, bytes, depth };
+-  $('status').textContent = `Folder: ${entries.length.toLocaleString()} files, ${(bytes / 1048576).toFixed(0)} MB, ${depth} level${depth === 1 ? '' : 's'} deep`;
++  setStatus(`Folder: ${entries.length.toLocaleString()} files, ${(bytes / 1048576).toFixed(0)} MB, ${depth} level${depth === 1 ? '' : 's'} deep`);
+   setPrograms();
+ }
+ 
+-$('pick').onclick = async () => {
++if ($('pick')) $('pick').onclick = async () => {
+   if (window.showDirectoryPicker) {
+     let dir;
+     try {
+@@ -147,7 +232,7 @@ $('pick').onclick = async () => {
+     try {
+       await readDir(dir, '', entries);
+     } catch (e) {
+-      $('status').textContent = `Could not read the whole folder: ${e.message}`;
++      setStatus(`Could not read the whole folder: ${e.message}`);
+       return;
+     }
+     setFolder(entries);
+@@ -155,7 +240,7 @@ $('pick').onclick = async () => {
+     $('fallback').click();
+   }
+ };
+-$('fallback').onchange = (e) => {
++if ($('fallback')) $('fallback').onchange = (e) => {
+   setFolder([...e.target.files].map((f) => [f.webkitRelativePath.split('/').slice(1).join('/'), f]));
+ };
+ 
+@@ -166,32 +251,205 @@ const ctx = canvas.getContext('2d');
  let screen = null; // { width, height, screen, frame, input, ring }
  let worker = null;
  let audioCtx = null; // the page's sound output (../wine/audio-sink.mjs)
@@ -1120,7 +1221,7 @@ index 191b908..d1e7cb4 100644
        window.framesShown = (window.framesShown ?? 0) + 1;
      }
    }
-@@ -199,6 +441,17 @@ function paint() {
+@@ -199,6 +457,17 @@ function paint() {
  }
  requestAnimationFrame(paint);
  
@@ -1138,7 +1239,15 @@ index 191b908..d1e7cb4 100644
  // ---- Frame rate and load --------------------------------------------------
  //
  // Above the screen, since programs rarely show their own: Direct3D's
-@@ -216,6 +469,7 @@ showPerf.onchange = () => {
+@@ -209,21 +478,23 @@ let d3dPerf = null; // the latest {type: 'perf'}, with when it came
+ const d3dPerfHistory = []; // the last 10 minutes of them, for benchmarks (drive.mjs fps)
+ const perfBox = $('perf');
+ const showPerf = $('showperf');
+-showPerf.onchange = () => {
++if (showPerf) showPerf.onchange = () => {
+   try {
+     localStorage.setItem('webwindows:stats', showPerf.checked ? '1' : '0');
+   } catch {}
    updatePerf();
  };
  let perfFrames = { at: performance.now(), shown: 0 };
@@ -1146,23 +1255,34 @@ index 191b908..d1e7cb4 100644
  const fmt = (n) => (n >= 10000 ? `${(n / 1000).toFixed(0)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n)}`);
  function updatePerf() {
    const now = performance.now();
-@@ -239,7 +493,14 @@ function updatePerf() {
+   const shownNow = window.framesShown ?? 0;
+   const screenFps = ((shownNow - perfFrames.shown) * 1000) / Math.max(1, now - perfFrames.at);
+   perfFrames = { at: now, shown: shownNow };
+-  perfBox.hidden = !showPerf.checked || canvas.hidden;
+-  if (perfBox.hidden) return;
++  const perfOn = showPerf ? showPerf.checked : setting('stats');
++  if (perfBox) perfBox.hidden = !perfOn || canvas.hidden;
++  if (!perfOn || canvas.hidden) return;
+   const lines = [];
+   // Direct3D's numbers while it presents (a stale report means it stopped).
+   const d = d3dPerf && now - d3dPerf.at < 1500 && d3dPerf.fps > 0 ? d3dPerf : null;
+@@ -239,7 +510,14 @@ function updatePerf() {
      const running = s.threads?.filter((t) => t.state === 'running').length ?? 0;
      lines.push(`CPU: ${fmt(s.syscalls.perSec)} syscalls/s, ${threads} threads (${running} running)`);
    }
 -  perfBox.replaceChildren(...lines.map((l) => Object.assign(document.createElement('span'), { textContent: l })));
-+  const domLines = Array.from(perfBox.children).map(el => el.textContent);
++  const domLines = perfBox ? Array.from(perfBox.children).map(el => el.textContent) : [];
 +  const changed = lines.some((l, i) => l !== domLines[i]);
 +  if (!changed) return;
 +  const text = lines.join('\n');
 +  if (text !== perfText) {
 +    perfText = text;
-+    perfBox.replaceChildren(...lines.map((l) => Object.assign(document.createElement('span'), { textContent: l })));
++    if (perfBox) perfBox.replaceChildren(...lines.map((l) => Object.assign(document.createElement('span'), { textContent: l })));
 +  }
  }
  setInterval(updatePerf, 500);
  
-@@ -258,18 +519,21 @@ const RELATIVE = 0x10000;
+@@ -258,18 +536,21 @@ const RELATIVE = 0x10000;
  // cursor position. Esc (the browser's) releases the lock.
  let clip = null;
  const locked = () => document.pointerLockElement === canvas;
@@ -1194,7 +1314,15 @@ index 191b908..d1e7cb4 100644
    if (flags) return screen?.ring.mouse(0, 0, flags | RELATIVE, data);
    // Movement in canvas pixels, fractions carried to the next event.
    const r = canvas.getBoundingClientRect();
-@@ -315,10 +579,23 @@ canvas.addEventListener(
+@@ -285,6 +566,7 @@ function setClip(rect) {
+ }
+ function updateMouseHint() {
+   const s = $('status');
++  if (!s) return;
+   s.textContent = s.textContent.replace(/ \(.*\)$/, '');
+   if (wantsLock() && !locked() && screen && !canvas.hidden) s.textContent += ' (click the screen to capture the mouse; Esc releases it)';
+ }
+@@ -315,17 +597,30 @@ canvas.addEventListener(
    },
    { passive: false },
  );
@@ -1218,7 +1346,15 @@ index 191b908..d1e7cb4 100644
      screen.ring.key(k.vk, k.scan, k.flags | (type === 'keyup' ? KEYEVENTF_KEYUP : 0));
      e.preventDefault();
    });
-@@ -354,7 +631,10 @@ function newD3DCanvas() {
+ }
+ 
+ // The vsync box applies at once to a running program too.
+-$('d3dvsync').addEventListener('change', () => d3dPort?.postMessage({ type: 'vsync', on: setting('d3dvsync') }));
++$('d3dvsync')?.addEventListener('change', () => d3dPort?.postMessage({ type: 'vsync', on: setting('d3dvsync') }));
+ 
+ // Direct3D frames: a canvas over the screen that the program's render
+ // worker presents to, moved over the Direct3D window as it reports where
+@@ -354,7 +649,10 @@ function newD3DCanvas() {
        if (d3dPerfHistory.length > 1200) d3dPerfHistory.shift();
      }
      else if (e.data.type === 'debug') d3dDebugReplies.shift()?.(e.data);
@@ -1230,7 +1366,7 @@ index 191b908..d1e7cb4 100644
      else if (e.data.type === 'frame') snapshots.shift()?.(e.data);
    };
    const port = d3dPort;
-@@ -376,6 +656,13 @@ function placeD3D(w) {
+@@ -376,6 +674,13 @@ function placeD3D(w) {
    window.d3dWindow = w;
    updateMouseHint();
    if (!d3dCanvas || !screen) return;
@@ -1244,7 +1380,7 @@ index 191b908..d1e7cb4 100644
    const pct = (v, total) => `${(v / total) * 100}%`;
    Object.assign(d3dCanvas.style, {
      left: pct(w.x, screen.width),
-@@ -395,15 +682,21 @@ function placeD3D(w) {
+@@ -395,15 +700,21 @@ function placeD3D(w) {
  // .download() saves it as a JSON file.
  const RECORD = 'webwindows.lastRun';
  const PREVIOUS = 'webwindows.previousRun';
@@ -1261,7 +1397,7 @@ index 191b908..d1e7cb4 100644
 -  record.out = tail(out.textContent, 192 << 10);
 -  record.log = tail(logEl.textContent, 192 << 10);
 +  // Kept separate from record.status (the statusHistory samples array).
-+  record.statusText = $('status').textContent;
++  record.statusText = getStatus();
 +  record.out = tail(outRaw, LOG_TAIL);
 +  record.log = tail(logRaw, LOG_TAIL);
 +  if (d3dPerf) {
@@ -1271,7 +1407,7 @@ index 191b908..d1e7cb4 100644
    // Logs (.txt, .log), and the six other files written last, each up to
    // its last 128 KB.
    const entries = Object.entries(record.files);
-@@ -421,18 +714,20 @@ function startRecord(exe) {
+@@ -421,18 +732,20 @@ function startRecord(exe) {
      const last = localStorage.getItem(RECORD);
      if (last) localStorage.setItem(PREVIOUS, last);
    } catch {}
@@ -1296,7 +1432,7 @@ index 191b908..d1e7cb4 100644
  const readRecord = (key) => {
    try {
      return JSON.parse(localStorage.getItem(key));
-@@ -464,6 +759,7 @@ function onStatus(s) {
+@@ -464,6 +777,7 @@ function onStatus(s) {
    statusHistory.push(s);
    if (statusHistory.length > 60) statusHistory.shift();
    if (record) record.status = statusHistory.slice(-30);
@@ -1304,7 +1440,7 @@ index 191b908..d1e7cb4 100644
    console.debug('webwindows:status ' + JSON.stringify(s));
  }
  
-@@ -486,7 +782,7 @@ const pngOf = (width, height, pixels) => {
+@@ -486,7 +800,7 @@ const pngOf = (width, height, pixels) => {
  };
  async function debugReport() {
    const notes = prompt('What happened, and what did you expect? (optional)') ?? '';
@@ -1313,11 +1449,12 @@ index 191b908..d1e7cb4 100644
    const r = { kind: 'webwindows debug report', created: new Date().toISOString(), notes };
    r.build = await fetch(new URL('../../version.txt', location.href)).then((x) => (x.ok ? x.text() : null), () => null);
    r.page = { url: location.href, settings: settings(), crossOriginIsolated, memory64 };
-@@ -553,6 +849,16 @@ async function debugReport() {
+@@ -553,7 +867,17 @@ async function debugReport() {
    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
    return r;
  }
-+$('restoreold').onclick = () => {
+-$('debugreport').onclick = () => {
++if ($('restoreold')) $('restoreold').onclick = () => {
 +  const picker = $('savepicker');
 +  if (!picker.hidden) {
 +    picker.hidden = true;
@@ -1326,11 +1463,12 @@ index 191b908..d1e7cb4 100644
 +  picker.hidden = false;
 +  showSavePicker();
 +};
-+$('savepickerclose').onclick = () => ($('savepicker').hidden = true);
- $('debugreport').onclick = () => {
++if ($('savepickerclose')) $('savepickerclose').onclick = () => ($('savepicker').hidden = true);
++if ($('debugreport')) $('debugreport').onclick = () => {
    $('debugreport').disabled = true;
    debugReport().finally(() => ($('debugreport').disabled = false));
-@@ -574,7 +880,11 @@ window.webwindows = {
+ };
+@@ -574,7 +898,11 @@ window.webwindows = {
    /** The latest status sample, and the last 60. */
    status: () => statusHistory.at(-1) ?? null,
    statusHistory: () => statusHistory.slice(),
@@ -1343,7 +1481,42 @@ index 191b908..d1e7cb4 100644
    previousRun: () => readRecord(PREVIOUS),
    download(which = 'lastRun') {
      const r = which === 'previousRun' ? readRecord(PREVIOUS) : window.webwindows.lastRun();
-@@ -665,6 +975,584 @@ $('selftest').onclick = () => {
+@@ -632,10 +960,10 @@ async function gpuSelfTest() {
+     fetchJson('../../tests/web/baseline/d3d9_visual_native.json'),
+   ]);
+   if (!exe || !meta) {
+-    $('status').textContent = 'The GPU self-test is not on this site (target/d3d9-visual/app: node tests/web/d3d9-visual.mjs --build-only)';
++    setStatus('The GPU self-test is not on this site (target/d3d9-visual/app: node tests/web/d3d9-visual.mjs --build-only)');
+     return;
+   }
+-  $('wine').checked = true;
++  if ($('wine')) $('wine').checked = true;
+   writeUrl();
+   const names = meta.names;
+   const t0 = performance.now();
+@@ -648,23 +976,601 @@ async function gpuSelfTest() {
+     const timer = setTimeout(stopRun, SELFTEST_LIMIT_MS);
+     const m = await run('d3d9_test.exe', exe.slice(0), {}, undefined, {}, ['visual', `${a}-${b}`]);
+     clearTimeout(timer);
+-    const r = parseVisual(out.textContent, a, b, names, !m.stopped);
++    const r = parseVisual(out?.textContent ?? outRaw, a, b, names, !m.stopped);
+     Object.assign(selfTest.results, r.results);
+     ranges.push(...r.next);
+-    selfTest.runs.push({ range: [a, b], code: m.code, stopped: !!m.stopped, ms: Math.round(performance.now() - started), log: logEl.textContent.slice(-4000) });
++    selfTest.runs.push({ range: [a, b], code: m.code, stopped: !!m.stopped, ms: Math.round(performance.now() - started), log: (logEl?.textContent ?? logRaw).slice(-4000) });
+     selfTest.ms = performance.now() - t0;
+     showSelfTest(selfTest, false);
+-    $('status').textContent = `GPU self-test: ${Object.keys(selfTest.results).length} of ${names.length} functions`;
++    setStatus(`GPU self-test: ${Object.keys(selfTest.results).length} of ${names.length} functions`);
+   }
+   showSelfTest(selfTest, true);
+-  $('status').textContent = `GPU self-test done: ${totals(selfTest.results).failures} failures`;
++  setStatus(`GPU self-test done: ${totals(selfTest.results).failures} failures`);
+   return selfTest;
+ }
+-$('selftest').onclick = () => {
++if ($('selftest')) $('selftest').onclick = () => {
+   $('selftest').disabled = true;
    gpuSelfTest().finally(() => ($('selftest').disabled = false));
  };
  
@@ -1928,7 +2101,7 @@ index 191b908..d1e7cb4 100644
  // ---- Running ---------------------------------------------------------------
  
  // The run in progress: stopRun() ends it (the GPU self-test stops a test
-@@ -675,18 +1563,18 @@ function stopRun() {
+@@ -675,18 +1581,18 @@ function stopRun() {
  }
  
  async function run(exeName, exeBytes, files, exePath, times = {}, argv = null) {
@@ -1937,21 +2110,24 @@ index 191b908..d1e7cb4 100644
    startRecord(exePath ?? exeName);
 -  out.textContent = '';
 -  logEl.textContent = '';
+-  $('status').textContent = `running ${exeName}…`;
+-  $('run').disabled = true;
 +  clearLogs();
-   $('status').textContent = `running ${exeName}…`;
-   $('run').disabled = true;
++  setStatus(`running ${exeName}…`);
++  if ($('run')) $('run').disabled = true;
    worker?.terminate();
    setClip(null);
 -  worker = new Worker(new URL('worker.mjs', import.meta.url), { type: 'module' });
 +  worker = new Worker(new URL('worker.mjs?v=24', import.meta.url), { type: 'module' });
    const dec = new TextDecoder('latin1');
-   const wine = $('wine').checked;
+-  const wine = $('wine').checked;
++  const wine = $('wine') ? $('wine').checked : true;
    screen = wine ? newScreen() : null;
 +  if (screen) pollGamepads();
    // Sound: started here, inside the click that runs the program (browsers
    // start audio only from a user gesture).
    let audio = null;
-@@ -694,31 +1582,63 @@ async function run(exeName, exeBytes, files, exePath, times = {}, argv = null) {
+@@ -694,50 +1600,99 @@ async function run(exeName, exeBytes, files, exePath, times = {}, argv = null) {
      const buffer = createAudioRing();
      try {
        audioCtx?.close();
@@ -2008,8 +2184,9 @@ index 191b908..d1e7cb4 100644
        else if (m.type === 'screen') {
          canvas.hidden = false;
          canvas.focus();
+-        $('status').textContent = `${exeName} is running`;
 +        fitScreen();
-         $('status').textContent = `${exeName} is running`;
++        setStatus(`${exeName} is running`);
          updateMouseHint();
          window.screenShown = true;
 +        if (playMode) {
@@ -2020,7 +2197,10 @@ index 191b908..d1e7cb4 100644
        } else if (m.type === 'exit') {
          stopCurrent = null;
          setClip(null);
-@@ -727,15 +1647,32 @@ async function run(exeName, exeBytes, files, exePath, times = {}, argv = null) {
+-        $('status').textContent = m.code === null ? `${exeName} stopped with an error` : `${exeName} exited with code ${m.code} (${m.runMs?.toFixed(0)} ms)`;
+-        $('run').disabled = false;
++        setStatus(m.code === null ? `${exeName} stopped with an error` : `${exeName} exited with code ${m.code} (${m.runMs?.toFixed(0)} ms)`);
++        if ($('run')) $('run').disabled = false;
          worker.terminate();
          if (d3dCanvas) d3dCanvas.hidden = true;
          window.lastExit = m;
@@ -2053,9 +2233,12 @@ index 191b908..d1e7cb4 100644
 +        $('progresstext').textContent = e.message ?? String(e);
 +      }
      };
-     const args = $('args').value.trim();
+-    const args = $('args').value.trim();
++    const args = ($('args')?.value ?? setting('args')).trim();
      worker.postMessage(
-@@ -760,10 +1697,14 @@ async function run(exeName, exeBytes, files, exePath, times = {}, argv = null) {
+       {
+         exeName,
+@@ -760,10 +1715,14 @@ async function run(exeName, exeBytes, files, exePath, times = {}, argv = null) {
          memory64,
          // ?debug=+d3d: Wine's debug channels (WINEDEBUG), on stderr.
          debug: setting('debug'),
@@ -2071,7 +2254,7 @@ index 191b908..d1e7cb4 100644
          audio,
          d3dCanvas: d3dOffscreen?.canvas,
          d3dOffscreen: d3dOffscreen?.offscreen,
-@@ -771,19 +1712,777 @@ async function run(exeName, exeBytes, files, exePath, times = {}, argv = null) {
+@@ -771,19 +1730,780 @@ async function run(exeName, exeBytes, files, exePath, times = {}, argv = null) {
        },
        // The folder's files move to the worker rather than being copied
        // (a game's data is hundreds of megabytes).
@@ -2083,12 +2266,13 @@ index 191b908..d1e7cb4 100644
    });
  }
  
+-$('run').onclick = async () => {
 +// A folder served by the page server (?game=/game/) instead of picked: the
 +// big files stay on the host and the guest reads them at offsets.
 +const LAZY_MIN = 32 << 20;
 +const query = new URLSearchParams(location.search);
 +const gameBase = query.get('game');
-+const playMode = query.has('play');
++const playMode = query.has('play') || document.body.classList.contains('play');
 +if (playMode) document.body.classList.add('play');
 +// ?screen=WxH: the virtual desktop the guest sees (default: the canvas's 800x600).
 +const screenSize = /^(\d+)x(\d+)$/.exec(query.get('screen') ?? '');
@@ -2149,7 +2333,7 @@ index 191b908..d1e7cb4 100644
 +
 +const PRELOAD_DIR = 'wwt-preload';
 +const PRELOAD_MANIFEST = 'manifest.json';
-+const SHELL_CACHE = 'wwt-shell-v3';
++const SHELL_CACHE = 'wwt-shell-v5';
 +const preloadSupported = () => !!(navigator.storage?.getDirectory && globalThis.crypto?.subtle);
 +// The page, worker runtime, Wine bundle, translator and AOT translations are
 +// kept in Cache Storage and served by the service worker, so starting a
@@ -2298,7 +2482,7 @@ index 191b908..d1e7cb4 100644
 +  if (manifest.shell?.cache === SHELL_CACHE) {
 +    try {
 +      const cache = await caches.open(SHELL_CACHE);
-+      shellReady = !!(await cache.match(new URL('/runtime/web/index.html', location.href).href, { ignoreVary: true }));
++      shellReady = !!(await cache.match(new URL('/runtime/web/play.html', location.href).href, { ignoreVary: true }));
 +    } catch {}
 +  }
 +  return { total, done, manifest, dir, shellReady };
@@ -2616,7 +2800,7 @@ index 191b908..d1e7cb4 100644
 +  return new Uint8Array(await file.arrayBuffer());
 +}
 +async function preparePlayFiles(mode, manifest) {
-+  const name = $('exe').value;
++  const name = (selectedExe || $('exe')?.value || '').trim();
 +  const files = {};
 +  const times = {};
 +  let dir = null;
@@ -2794,18 +2978,21 @@ index 191b908..d1e7cb4 100644
 +  let bytes = 0;
 +  for (const [, f] of entries) bytes += f.size;
 +  folderSummary = { files: entries.length, bytes, depth: Math.max(...entries.map(([k]) => k.split('/').length)) };
-+  $('status').textContent = `Served folder: ${entries.length.toLocaleString()} files, ${(bytes / 1048576).toFixed(0)} MB`;
++  setStatus(`Served folder: ${entries.length.toLocaleString()} files, ${(bytes / 1048576).toFixed(0)} MB`);
 +  setPrograms();
 +  const want = entries.find(([k]) => /rayman legends\.exe$/i.test(k));
-+  if (want) $('exe').value = want[0];
-+  if (query.get('autorun')) $('run').click();
++  if (want) {
++    selectedExe = want[0];
++    if ($('exe')) $('exe').value = want[0];
++  }
++  if (query.get('autorun')) $('run')?.click();
 +}
 +if (gameBase) {
 +  ensureShellWorker();
 +  loadServedFolder()
 +    .then(() => {
 +      if (!playMode) {
-+        if (query.get('autorun')) $('run').click();
++        if (query.get('autorun')) $('run')?.click();
 +        return;
 +      }
 +      // A game shell: choose to preload the game onto this device or stream
@@ -2813,7 +3000,7 @@ index 191b908..d1e7cb4 100644
 +      // gesture (a preload can take a while, so the audio context is warmed
 +      // now and reused when the game starts).
 +      const start = $('playstart');
-+      $('wine').checked = true;   // the game needs Wine's DLLs, not the M1 shims
++      if ($('wine')) $('wine').checked = true;   // the game needs Wine's DLLs, not the M1 shims
 +      canvas.hidden = false;      // the input layer (keys/pointer) over the game
 +      fitScreen();
 +      start.hidden = false;
@@ -2829,11 +3016,11 @@ index 191b908..d1e7cb4 100644
 +    .catch((e) => {
 +      const cache = $('playcache');
 +      if (cache && playMode) cache.textContent = `Game folder: ${e.message}`;
-+      else $('status').textContent = `game folder: ${e.message}`;
++      else setStatus(`game folder: ${e.message}`);
 +    });
 +}
 +
- $('run').onclick = async () => {
++if ($('run')) $('run').onclick = async () => {
 +  acquireWakeLock();
    const name = $('exe').value;
    const files = {};
@@ -2852,6 +3039,35 @@ index 191b908..d1e7cb4 100644
    run(name.split('/').pop(), exe, files, name, times);
  };
  
+@@ -796,7 +2516,7 @@ const sampleArgs = new Map();
+ const sampleFiles = new Map();
+ const bundle64ForBrowser = memory64 ? bundle64Url : bundle64m32Url;
+ const manifestOf = (url) => fetch(new URL('manifest.json', url)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+-Promise.all([
++if ($('sample')) Promise.all([
+   manifestOf(bundleUrl),
+   manifestOf(bundle64ForBrowser),
+   fetch(new URL('samples.json', import.meta.url)).then((r) => (r.ok ? r.json() : [])),
+@@ -830,8 +2550,8 @@ Promise.all([
+   })
+   .catch(() => {});
+ // A sample's suggested arguments go in the arguments box.
+-$('sample').onchange = () => ($('args').value = sampleArgs.get($('sample').value) ?? '');
+-$('runsample').onclick = async () => {
++if ($('sample')) $('sample').onchange = () => ($('args').value = sampleArgs.get($('sample').value) ?? '');
++if ($('runsample')) $('runsample').onclick = async () => {
+   const url = $('sample').value;
+   const bytes = await (await fetch(url)).arrayBuffer();
+   $('wine').checked = true;
+@@ -851,7 +2571,7 @@ $('runsample').onclick = async () => {
+   run(name, bytes, files, sampleFiles.has(url) ? name : undefined);
+ };
+ 
+-if (params.get('selftest') === '1') $('selftest').click();
++if (params.get('selftest') === '1') $('selftest')?.click();
+ 
+ // ?exe=<url> runs a program directly (used by tests and demos).
+ if (params.get('exe')) {
 diff --git a/runtime/web/index.html b/runtime/web/index.html
 index 0fcdb58..7a254e0 100644
 --- a/runtime/web/index.html
@@ -4353,10 +4569,10 @@ index 0000000..f5699c7
 +  }
 +};
 diff --git a/runtime/web/serve.mjs b/runtime/web/serve.mjs
-index b568351..ba1b6a7 100644
+index b568351..1e68017 100644
 --- a/runtime/web/serve.mjs
 +++ b/runtime/web/serve.mjs
-@@ -1,28 +1,404 @@
+@@ -1,28 +1,405 @@
  #!/usr/bin/env node
  // Development server with the headers shared WebAssembly memory needs
 -// (cross-origin isolation). Serves the repository root.
@@ -4368,7 +4584,7 @@ index b568351..ba1b6a7 100644
 -//   node runtime/web/serve.mjs [port] [root]
 -//   open http://localhost:8080/runtime/web/
 +//   node runtime/web/serve.mjs [port] [root] [--game DIR] [--no-global-save]
-+//   open http://localhost:8080/runtime/web/?game=/game/
++//   open http://localhost:8080/runtime/web/play.html?game=/game/&play=1
 +// /, /play and /play/ redirect with ?global=1 (server global save) by default;
 +// --no-global-save (or NO_GLOBAL_SAVE=1) disables that and uses the device
 +// save instead. /global always opts in to the global save.
@@ -4653,7 +4869,8 @@ index b568351..ba1b6a7 100644
 +      keep.set('play', '1');
 +    }
 +    if (globalPath || (gameDir && !noGlobalSave)) keep.set('global', '1');
-+    res.writeHead(302, { Location: `/runtime/web/?${keep}`, ...isolation });
++    const page = gameDir ? '/runtime/web/play.html' : '/runtime/web/';
++    res.writeHead(302, { Location: `${page}?${keep}`, ...isolation });
 +    res.end();
 +    return;
 +  }
@@ -4768,7 +4985,7 @@ index b568351..ba1b6a7 100644
    let path = join(root, decodeURIComponent(url.pathname));
    if (!path.startsWith(root)) {
      res.writeHead(403).end();
-@@ -30,15 +406,23 @@ createServer(async (req, res) => {
+@@ -30,15 +407,23 @@ createServer(async (req, res) => {
    }
    try {
      if ((await stat(path)).isDirectory()) path = join(path, 'index.html');
@@ -4803,17 +5020,18 @@ index b568351..ba1b6a7 100644
 +else server.listen(port, onListen);
 diff --git a/runtime/web/sw.js b/runtime/web/sw.js
 new file mode 100644
-index 0000000..596dcb4
+index 0000000..4e07459
 --- /dev/null
 +++ b/runtime/web/sw.js
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,174 @@
 +// Service worker for the play shell: serves the page/runtime/Wine bundle/AOT
 +// translations from Cache Storage (filled by Preload) and falls back to that
 +// cache when the network is slow or unavailable. Game files themselves live
 +// in OPFS and are read by the worker directly.
 +
-+const CACHE = 'wwt-shell-v4';
++const CACHE = 'wwt-shell-v5';
 +const INDEX = '/runtime/web/index.html';
++const PLAY_INDEX = '/runtime/web/play.html';
 +
 +self.addEventListener('install', () => self.skipWaiting());
 +self.addEventListener('activate', (event) => event.waitUntil((async () => {
@@ -4851,10 +5069,12 @@ index 0000000..596dcb4
 +    const p = new URL(req.url).pathname;
 +    if (p.startsWith('/runtime/wine/') || p.startsWith('/runtime/web/')) await cache.delete(req);
 +  }
-+  try {
-+    const res = await fetch(INDEX, { cache: 'no-store' });
-+    if (res.ok) await cachePut(cache, INDEX, res);
-+  } catch {}
++  for (const index of [INDEX, PLAY_INDEX]) {
++    try {
++      const res = await fetch(index, { cache: 'no-store' });
++      if (res.ok) await cachePut(cache, index, res);
++    } catch {}
++  }
 +  for (const name of await caches.keys()) if (name !== CACHE) await caches.delete(name);
 +  await self.clients.claim();
 +})()));
@@ -4916,7 +5136,7 @@ index 0000000..596dcb4
 +    q.set('game', '/game/');
 +    q.set('play', '1');
 +    if (global) q.set('global', '1');
-+    return Response.redirect(`${self.location.origin}/runtime/web/?${q}`, 302);
++    return Response.redirect(`${self.location.origin}/runtime/web/play.html?${q}`, 302);
 +  };
 +  if (url.pathname === '/' || url.pathname === '/play' || url.pathname === '/play/') return toPlay(false);
 +  if (url.pathname === '/global' || url.pathname === '/global/') return toPlay(true);
@@ -4925,7 +5145,8 @@ index 0000000..596dcb4
 +    if (res.ok || res.type === 'opaqueredirect') return res;
 +  } catch {}
 +  if (url.pathname.startsWith('/runtime/web/')) {
-+    const hit = await cache.match(INDEX, { ignoreVary: true });
++    const index = url.pathname.endsWith('/play.html') ? PLAY_INDEX : INDEX;
++    const hit = await cache.match(index, { ignoreVary: true });
 +    if (hit) return hit;
 +  }
 +  return fetch(req);
